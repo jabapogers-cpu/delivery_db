@@ -1060,4 +1060,24 @@ SELECT setval(pg_get_serial_sequence('delivery', 'delivery_id'), (SELECT MAX(del
 
 SELECT setval(pg_get_serial_sequence('payment', 'payment_id'), (SELECT MAX(payment_id) FROM payment));
 
+
+UPDATE orders o
+SET total_dishes = t.items_sum
+FROM (
+    SELECT
+        order_id,
+        SUM(quantity * price_at_moment)::NUMERIC(10,2) AS items_sum
+    FROM order_item
+    GROUP BY order_id
+) t
+WHERE o.order_id = t.order_id;
+
+UPDATE orders
+SET total_amount = GREATEST(0, total_dishes - discount_amount);
+
+UPDATE payment p
+SET amount = o.total_amount
+FROM orders o
+WHERE p.order_id = o.order_id;
+
 COMMIT;
