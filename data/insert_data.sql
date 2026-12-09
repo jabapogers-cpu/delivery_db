@@ -1061,23 +1061,99 @@ SELECT setval(pg_get_serial_sequence('delivery', 'delivery_id'), (SELECT MAX(del
 SELECT setval(pg_get_serial_sequence('payment', 'payment_id'), (SELECT MAX(payment_id) FROM payment));
 
 
+
+UPDATE dish SET category_id = CASE
+    WHEN name LIKE 'Маргарита%' OR name LIKE 'Пепперони%' THEN 1
+    WHEN name LIKE 'Филадельфия%' THEN 2
+    WHEN name LIKE 'Том Ям%' THEN 3
+    WHEN name LIKE 'Цезарь%' THEN 4
+    WHEN name LIKE 'Бургер%' THEN 5
+    WHEN name LIKE 'Картофель%' THEN 6
+    WHEN name LIKE 'Паста%' THEN 7
+    WHEN name LIKE 'Лимонад%' THEN 8
+    WHEN name LIKE 'Чизкейк%' THEN 9
+END;
+
+DELETE FROM category WHERE category_id > 9;
+
+
+UPDATE client SET name = CASE name
+    WHEN 'Артём Волкова' THEN 'Артём Волков'
+    WHEN 'Иван Семёнова' THEN 'Иван Семёнов'
+    WHEN 'Алина Петров' THEN 'Алина Петрова'
+    WHEN 'Полина Кузнецов' THEN 'Полина Кузнецова'
+    WHEN 'Дарья Соколов' THEN 'Дарья Соколова'
+    WHEN 'Елизавета Иванов' THEN 'Елизавета Иванова'
+    ELSE name
+END;
+
+UPDATE courier SET name = CASE name
+    WHEN 'Виктория Иванов' THEN 'Виктория Иванова'
+    WHEN 'Елизавета Петров' THEN 'Елизавета Петрова'
+    ELSE name
+END;
+
 UPDATE orders o
 SET total_dishes = t.items_sum
 FROM (
-    SELECT
-        order_id,
-        SUM(quantity * price_at_moment)::NUMERIC(10,2) AS items_sum
+    SELECT order_id, SUM(quantity * price_at_moment) AS items_sum
     FROM order_item
     GROUP BY order_id
 ) t
 WHERE o.order_id = t.order_id;
 
-UPDATE orders
-SET total_amount = GREATEST(0, total_dishes - discount_amount);
+UPDATE orders SET discount_amount = 0;
+
+UPDATE orders o
+SET discount_amount = CASE
+    WHEN p.discount_type = 'percent' THEN ROUND(o.total_dishes * p.value / 100, 2)
+    ELSE LEAST(p.value, o.total_dishes)
+END
+FROM promocode p
+WHERE o.promo_id = p.promo_id;
+
+UPDATE orders SET total_amount = total_dishes - discount_amount;
+
+UPDATE promocode p
+SET used_count = (
+    SELECT COUNT(*)
+    FROM orders o
+    WHERE o.promo_id = p.promo_id AND o.status <> 'cancelled'
+);
+
+UPDATE menu SET date_from = '2026-01-01', date_to = '2027-01-01';
+
+UPDATE restaurant SET status = 'open'
+WHERE restaurant_id IN (
+    SELECT restaurant_id FROM orders WHERE status IN ('new', 'cooking', 'delivering')
+);
+
+DELETE FROM delivery
+WHERE order_id IN (SELECT order_id FROM orders WHERE status IN ('new', 'cancelled'));
+
+UPDATE delivery d
+SET status = CASE o.status
+        WHEN 'cooking' THEN 'assigned'
+        WHEN 'delivering' THEN 'in_transit'
+        ELSE 'delivered'
+    END,
+    assigned_at = o.created_at + INTERVAL '10 minutes',
+    delivered_at = CASE
+        WHEN o.status IN ('done', 'paid') THEN o.created_at + INTERVAL '50 minutes'
+    END
+FROM orders o
+WHERE o.order_id = d.order_id;
+
 
 UPDATE payment p
-SET amount = o.total_amount
+SET amount = o.total_amount,
+    payment_date = o.created_at + INTERVAL '5 minutes',
+    status = CASE o.status
+        WHEN 'new' THEN 'pending'
+        WHEN 'cancelled' THEN 'failed'
+        ELSE 'success'
+    END
 FROM orders o
-WHERE p.order_id = o.order_id;
+WHERE o.order_id = p.order_id;
 
 COMMIT;
